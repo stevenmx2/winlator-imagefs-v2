@@ -1,0 +1,41 @@
+name: Publish Goldberg component
+
+on:
+  push:
+    branches: [components]
+    paths:
+      - .github/workflows/publish-goldberg.yml
+      - goldberg.json
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download verified upstream archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 5 --retry-delay 3 --connect-timeout 20 \
+            -o goldberg.tzst \
+            "https://github.com/The412Banner/winlator-contents/releases/download/goldberg-v2/goldberg.tzst"
+          printf '%s  %s\n' '5b4cefb163cec0388411d13277a1ebf3bedeee462436e78717ce31fafdfdbb66' 'goldberg.tzst' | sha256sum --check -
+          test "$(wc -c < goldberg.tzst)" -eq 41765356
+          echo "MD5: $(md5sum goldberg.tzst)"
+      - name: Publish to Other-backup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view ludashi-goldberg-v1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload ludashi-goldberg-v1 goldberg.tzst --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create ludashi-goldberg-v1 goldberg.tzst \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Goldberg component - StevenMXZ" \
+              --notes "Packaged for Winlator Ludashi. Original Goldberg Steam Emu (Mr_Goldberg) and gbe_fork by Detanup01. Verified identical to gbe_fork release-2026_08_23 as published upstream; SHA-256: 5b4cefb163cec0388411d13277a1ebf3bedeee462436e78717ce31fafdfdbb66."
+          fi

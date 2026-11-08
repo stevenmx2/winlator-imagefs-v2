@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "category": "steam-emulator",
+  "release": "ludashi-goldberg-v1",
+  "name": "Goldberg Steam Emulator (StevenMXZ)",
+  "provider": "StevenMXZ",
+  "version": 1,
+  "url": "https://github.com/Other-backup/winlator-imagefs-v2/releases/download/ludashi-goldberg-v1/goldberg.tzst",
+  "file_size": 41765356,
+  "sha256": "5b4cefb163cec0388411d13277a1ebf3bedeee462436e78717ce31fafdfdbb66",
+  "file_checksum": "4D916BBF5207F3E01D88A102B2A465DE",
+  "note": "gbe_fork release-2026_08_23; regular and experimental files; original upstream binaries retained."
+}
