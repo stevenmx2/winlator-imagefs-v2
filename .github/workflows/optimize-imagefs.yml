@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y zstd
+          sudo apt-get install -y zstd binutils
           mkdir -p work/assets
           base=https://raw.githubusercontent.com/stevenmx2/winlator-imagefs-v2/831789834ba1617f1adbaaee775f8903605c2b05
           for i in 00 01 02; do
@@ -53,6 +53,8 @@ jobs:
           asset box64/box64-0.4.5.tzst box64 48276c053f29fe05ec2827d20b50e688b54779b7
           asset fexcore/fexcore-2611.tzst fexcore b4abe0dc80746157ed8d4f989023ee2192483a84
           asset wowbox64/wowbox64-0.4.2.tzst wowbox64 937ec0e57fb13f9f1aa4722cf2e943b9878f2e9c
+          curl -fsSL --retry 4 https://github.com/StevenMXZ/Freedreno/releases/download/freedreno-dri3-dfa64af-10-1/Freedreno-DRI3-dfa64af.zip -o work/assets/opengl_freedreno.zip
+          echo '38b1a84e14d9b1fbb6bd697918c4e952113c1f5dbdfd06bfcf8ff98adc75d4b9  work/assets/opengl_freedreno.zip' | sha256sum -c -
       - name: Remove verified duplicates and development files
         run: python3 tools/prune-imagefs.py work/base.tar work/assets work/lean.tar work/optimization-report.json
       - name: Recompress using Zstandard 22 and verify
