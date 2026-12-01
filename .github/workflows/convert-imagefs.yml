@@ -1,0 +1,94 @@
+name: Convert ImageFS to Zstandard 20
+
+on:
+  push:
+    branches: [imagefs-converter]
+    paths: ['.github/workflows/convert-imagefs.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: imagefs-zstd20
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_TAG: up
+      OUTPUT_BRANCH: imagefs-zstd20
+    steps:
+      - name: Install compression tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils zstd
+          zstd --version
+          free -h
+
+      - name: Download and validate source ImageFS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/imagefs-source"
+          cd "$RUNNER_TEMP/imagefs-source"
+          gh release download "$SOURCE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'imagefs.txz.*'
+          sha256sum -c <<'SUMS'
+          1d930d4e6a452af4145d8b7c1affe0564f58e8d65971aea7bca3db3236042fe6  imagefs.txz.00
+          079674c64b1f27e27c2a872dbd9e75c7284342059d18485a296f466573a5ff32  imagefs.txz.01
+          ac0a22ec4823f974c26ce98379bdd31f9309d6580c153ab7a0b693107badd2ae  imagefs.txz.02
+          b9e19c15c4f50a8abb671a76ab55f2e407617896f7496672b97281fb277f4e81  imagefs.txz.03
+          34386a08ee1937190071ab9347e6f475f5fa536746aa5a1a2df974af90f7a7d1  imagefs.txz.sha256sum
+          SUMS
+          cat imagefs.txz.{00,01,02,03} > imagefs.txz
+          expected=$(awk 'NR==1 {print $1}' imagefs.txz.sha256sum)
+          printf '%s  imagefs.txz\n' "$expected" | sha256sum -c -
+          xz -t imagefs.txz
+
+      - name: Recompress and verify byte-identical TAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/imagefs-source"
+          xz -dc imagefs.txz | zstd --ultra -20 -T2 --check -o imagefs.tar.zst
+          zstd -t imagefs.tar.zst
+          source_tar_hash=$(xz -dc imagefs.txz | sha256sum | cut -d ' ' -f1)
+          output_tar_hash=$(zstd -dc imagefs.tar.zst | sha256sum | cut -d ' ' -f1)
+          test "$source_tar_hash" = "$output_tar_hash"
+          zstd -dc imagefs.tar.zst | tar -tf - > /dev/null
+          sha256sum imagefs.tar.zst > imagefs.tar.zst.sha256sum
+          ls -lh imagefs.txz imagefs.tar.zst
+
+      - name: Split archive and publish independent branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/imagefs-source"
+          out="$RUNNER_TEMP/imagefs-publish"
+          mkdir -p "$out"
+          split -b 90M -d -a 2 imagefs.tar.zst "$out/imagefs.tar.zst."
+          cp imagefs.tar.zst.sha256sum "$out/"
+          cat "$out"/imagefs.tar.zst.[0-9][0-9] | sha256sum > "$out/reassembled.sha256"
+          test "$(cut -d ' ' -f1 "$out/reassembled.sha256")" = "$(cut -d ' ' -f1 imagefs.tar.zst.sha256sum)"
+          rm "$out/reassembled.sha256"
+          cd "$out"
+          git init -b "$OUTPUT_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add imagefs.tar.zst.[0-9][0-9] imagefs.tar.zst.sha256sum
+          git commit -m "Update ImageFS with Zstandard level 20 compression"
+          gh auth setup-git
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git push origin "HEAD:refs/heads/$OUTPUT_BRANCH"
+          {
+            echo "## ImageFS published"
+            echo "Branch: $OUTPUT_BRANCH"
+            echo "Parts: $(find . -maxdepth 1 -name 'imagefs.tar.zst.[0-9][0-9]' | wc -l)"
+            echo '~~~'
+            ls -lh imagefs.tar.zst.[0-9][0-9]
+            cat imagefs.tar.zst.sha256sum
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
