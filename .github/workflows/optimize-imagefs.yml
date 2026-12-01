@@ -1,0 +1,90 @@
+name: Optimize ImageFS ZSTD 22
+on:
+  push:
+    branches: [imagefs-zstd22-lean]
+    paths:
+      - '.github/workflows/optimize-imagefs.yml'
+      - 'tools/prune-imagefs.py'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: imagefs-zstd22-lean
+  cancel-in-progress: false
+
+jobs:
+  optimize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download pinned archives and verify hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          mkdir -p work/assets
+          base=https://raw.githubusercontent.com/stevenmx2/winlator-imagefs-v2/831789834ba1617f1adbaaee775f8903605c2b05
+          for i in 00 01 02; do
+            curl -fsSL --retry 4 "$base/imagefs.tar.zst.$i" -o "work/part$i" &
+          done
+          wait
+          cat work/part{00,01,02} > work/base.zst
+          echo '22d07372d8c53433ce5b3ee8fd7c9cae9bbc519d06e2bffd35da92ae64b50673  work/base.zst' | sha256sum -c -
+          zstd -dc work/base.zst > work/base.tar
+          rm work/part{00,01,02}
+          public=https://raw.githubusercontent.com/StevenMXZ/Winlator-Ludashi/947e284511fc031eb5b2aa2a1e35ab01f957181e/app/src/main/assets
+          asset() {
+            local path="$1" name="$2" expected="$3"
+            curl -fsSL --retry 4 "$public/$path" -o "work/$name.tzst"
+            test "$(git hash-object "work/$name.tzst")" = "$expected"
+            zstd -dc "work/$name.tzst" > "work/assets/$name.tar"
+          }
+          asset graphics_driver/wrapper.tzst wrapper f2ced2e0ddbaee15b203ef63e5d01a9ddc810024
+          asset graphics_driver/extra_libs.tzst extra_libs cdce93182c2e7e57587d65aeeeee178c03be3105
+          asset layers.tzst layers 9d57736d798be5acbd8f9c88f37615281805269f
+          asset graphics_driver/opengl_zink.tzst opengl_zink 613eef5e5aeafb98033e91e0c5c0227f51b73e01
+          asset graphics_driver/adrenotools-turnip27.0.0.tzst turnip a9fbe0a15c56a274fc6465a51b48795f284a516c
+          asset alsa.tzst alsa a26694b5fa88339be3b19e9ac0dce30a55e82f49
+          asset pulseaudio.tzst pulseaudio 32f5052017a4d9a50cbd8769dfded80985d60a9f
+          asset box64/box64-0.4.5.tzst box64 48276c053f29fe05ec2827d20b50e688b54779b7
+          asset fexcore/fexcore-2611.tzst fexcore b4abe0dc80746157ed8d4f989023ee2192483a84
+          asset wowbox64/wowbox64-0.4.2.tzst wowbox64 937ec0e57fb13f9f1aa4722cf2e943b9878f2e9c
+      - name: Remove verified duplicates and development files
+        run: python3 tools/prune-imagefs.py work/base.tar work/assets work/lean.tar work/optimization-report.json
+      - name: Recompress using Zstandard 22 and verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          zstd --ultra -22 -T2 --check work/lean.tar -o work/imagefs.tar.zst
+          zstd -t work/imagefs.tar.zst
+          test "$(sha256sum work/lean.tar | cut -d ' ' -f1)" = "$(zstd -dc work/imagefs.tar.zst | sha256sum | cut -d ' ' -f1)"
+          test "$(stat -c %s work/imagefs.tar.zst)" -lt "$(stat -c %s work/base.zst)"
+          (cd work && sha256sum imagefs.tar.zst > imagefs.tar.zst.sha256sum)
+          {
+            echo '## ImageFS optimization'
+            echo '~~~'
+            stat -c '%n %s bytes' work/base.zst work/imagefs.tar.zst
+            cat work/imagefs.tar.zst.sha256sum
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish only the optimized branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/imagefs-zstd22-lean
+          rm -f imagefs.tar.zst.[0-9][0-9]
+          split -b 90M -d -a 2 work/imagefs.tar.zst imagefs.tar.zst.
+          cp work/imagefs.tar.zst.sha256sum .
+          cp work/optimization-report.json .
+          test "$(cat imagefs.tar.zst.[0-9][0-9] | sha256sum | cut -d ' ' -f1)" = "$(cut -d ' ' -f1 imagefs.tar.zst.sha256sum)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A -- 'imagefs.tar.zst.*' optimization-report.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'ImageFS: Publish optimized Zstandard 22 runtime'
+            git push origin HEAD:refs/heads/imagefs-zstd22-lean
+          fi
