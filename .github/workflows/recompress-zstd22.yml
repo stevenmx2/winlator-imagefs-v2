@@ -1,0 +1,114 @@
+name: Recompress private ImageFS and Protons to ZSTD 22
+
+on:
+  push:
+    branches: [imagefs-converter]
+    paths: ['.github/workflows/recompress-zstd22.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recompress-private-zstd22
+  cancel-in-progress: false
+
+jobs:
+  recompress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE_BRANCH: imagefs-zstd20
+      IMAGE_SOURCE: 342cebad6394f7441d07fedc26d2d4fb5d8da63e
+      PROTON_TAG: proton9-11-zstd20
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd
+          zstd --version
+          free -h
+
+      - name: Fetch and verify level 20 inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p input output/imagefs output/protons
+          base="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$IMAGE_SOURCE"
+          for i in 00 01 02; do
+            curl -fsSL --retry 4 "$base/imagefs.tar.zst.$i" -o "input/imagefs.tar.zst.$i"
+          done
+          cat input/imagefs.tar.zst.{00,01,02} > input/imagefs.tar.zst
+          for n in proton-9.0-arm64ec.tar.zst proton-9.0-x86_64.tar.zst proton-11.0-7-arm64ec.tar.zst; do
+            gh release download "$PROTON_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$n" --dir input
+          done
+          cd input
+          sha256sum -c <<'SUMS'
+          c13c168d93b8d6a1031252d03e8a8bf91b152b75444e5277b22f8439d318dff4  imagefs.tar.zst
+          828f398c9a537ee7e1f58647812fd4ce68f424a28c2a5282d90e8ee247a18a21  proton-9.0-arm64ec.tar.zst
+          36fd2871613d0efa29ddceacc56557d8bd7b19ef4fc1c059ccc97d4682252c73  proton-9.0-x86_64.tar.zst
+          7786e61e51683300819477bc90c8a73f555b94d3d2fe241b99753965086e8b6c  proton-11.0-7-arm64ec.tar.zst
+          SUMS
+
+      - name: Recompress and validate identical TAR payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Archive\tLevel20 bytes\tLevel22 bytes\n' | tee sizes.tsv
+          recompress() {
+            local src="$1" dest="$2"
+            local payload="$RUNNER_TEMP/payload.tar"
+            zstd -dc "$src" > "$payload"
+            tar -tf "$payload" > /dev/null
+            zstd --ultra -22 -T2 --check "$payload" -o "$dest"
+            zstd -t "$dest"
+            test "$(sha256sum "$payload" | cut -d ' ' -f1)" = "$(zstd -dc "$dest" | sha256sum | cut -d ' ' -f1)"
+            printf '%s\t%s\t%s\n' "$(basename "$src")" "$(stat -c %s "$src")" "$(stat -c %s "$dest")" | tee -a sizes.tsv
+            rm "$payload"
+          }
+          recompress input/imagefs.tar.zst output/imagefs/imagefs.tar.zst
+          for n in proton-9.0-arm64ec.tar.zst proton-9.0-x86_64.tar.zst proton-11.0-7-arm64ec.tar.zst; do
+            recompress "input/$n" "output/protons/$n"
+          done
+          (
+            cd output/imagefs
+            sha256sum imagefs.tar.zst > imagefs.tar.zst.sha256sum
+            split -b 90M -d -a 2 imagefs.tar.zst imagefs.tar.zst.
+            test "$(cat imagefs.tar.zst.[0-9][0-9] | sha256sum | cut -d ' ' -f1)" = "$(cut -d ' ' -f1 imagefs.tar.zst.sha256sum)"
+            rm imagefs.tar.zst
+          )
+          (cd output/protons && sha256sum *.tar.zst > SHA256SUMS)
+          {
+            echo '## Level 20 versus level 22'
+            echo '~~~'
+            cat sizes.tsv
+            echo 'ImageFS parts:'
+            ls -l output/imagefs
+            cat output/imagefs/imagefs.tar.zst.sha256sum
+            echo 'Proton hashes:'
+            cat output/protons/SHA256SUMS
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish only the private-build archive targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git init publish
+          git -C publish remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git -C publish fetch --depth=1 origin "refs/heads/$IMAGE_BRANCH"
+          git -C publish checkout -b "$IMAGE_BRANCH" FETCH_HEAD
+          test "$(git -C publish rev-parse HEAD)" = "$IMAGE_SOURCE"
+          rm -f publish/imagefs.tar.zst.[0-9][0-9] publish/imagefs.tar.zst.sha256sum
+          cp output/imagefs/* publish/
+          git -C publish config user.name "github-actions[bot]"
+          git -C publish config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C publish add -A
+          git -C publish commit -m "Recompress ImageFS with Zstandard level 22"
+          git -C publish push origin "HEAD:refs/heads/$IMAGE_BRANCH"
+          gh release upload "$PROTON_TAG" --repo "$GITHUB_REPOSITORY" --clobber output/protons/*.tar.zst output/protons/SHA256SUMS
+          gh release edit "$PROTON_TAG" --repo "$GITHUB_REPOSITORY" --title "Proton 9 and 11 Zstandard 22" --notes "Recompressed with Zstandard level 22; original TAR payloads verified unchanged. Existing tag retained for private builds."
+          echo "ImageFS commit: $(git -C publish rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$PROTON_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | [.name, .size, .digest] | @tsv'
