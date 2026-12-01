@@ -1,7 +1,7 @@
 {
   "original_entries": 25101,
-  "remaining_entries": 10801,
-  "removed_payload_bytes": 268468997,
+  "remaining_entries": 10800,
+  "removed_payload_bytes": 270087565,
   "removed": [
     {
       "path": "usr/include/EGL",
@@ -68304,6 +68304,11 @@
       "reason": "development-only"
     },
     {
+      "path": "usr/lib/displayx_layer.so",
+      "bytes": 1618568,
+      "reason": "superseded-root-overlay"
+    },
+    {
       "path": "usr/lib/libVkLayer_khronos_validation.so",
       "bytes": 21844296,
       "reason": "identical-root-overlay"
@@ -71702,6 +71707,76 @@
       "identical": []
     }
   ],
+  "opengl_audit": {
+    "scanned_elf": 763,
+    "candidates": [
+      "usr/lib/libGL.so",
+      "usr/lib/libGL.so.1",
+      "usr/lib/libGL.so.1.5.0",
+      "usr/lib/libgallium-24.3.0.so",
+      "usr/lib/libglapi.so",
+      "usr/lib/libglapi.so.0",
+      "usr/lib/libglapi.so.0.0.0"
+    ],
+    "blockers": [
+      {
+        "path": "usr/bin/tiffgt",
+        "needed": [
+          "libGL.so.1"
+        ],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      },
+      {
+        "path": "usr/bin/vwebp",
+        "needed": [
+          "libGL.so.1"
+        ],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      },
+      {
+        "path": "usr/lib/mangohud/libMangoHud_opengl.so",
+        "needed": [],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      },
+      {
+        "path": "usr/lib/libSDL2-2.0.so",
+        "needed": [],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      },
+      {
+        "path": "usr/lib/libepoxy.so",
+        "needed": [],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      },
+      {
+        "path": "usr/lib/libgstgl-1.0.so.0.2601.0",
+        "needed": [
+          "libGL.so.1"
+        ],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      },
+      {
+        "path": "box64:usr/bin/box64",
+        "needed": [],
+        "possible_dlopen": [
+          "libGL.so"
+        ]
+      }
+    ],
+    "accepted": false
+  },
   "preserved_multimedia": [
     {
       "path": "usr/lib/gstreamer-1.0/libgstcoreelements.so",
