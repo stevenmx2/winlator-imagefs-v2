@@ -1,0 +1,74 @@
+name: Compare old and new ImageFS contents
+on:
+  push:
+    branches: [imagefs-converter]
+    paths: ['.github/workflows/compare-imagefs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p compare/old compare/new compare/source
+          base=https://raw.githubusercontent.com/stevenmx2/winlator-imagefs-v2
+          for n in 00 01; do
+            curl -fsSL --retry 3 "$base/6a08be6ea2d142c7739707a1aa5bbe1fac2c4c75/imagefs.tar.zst.$n" -o "compare/old/part$n" &
+          done
+          for n in 00 01 02; do
+            curl -fsSL --retry 3 "$base/342cebad6394f7441d07fedc26d2d4fb5d8da63e/imagefs.tar.zst.$n" -o "compare/new/part$n" &
+          done
+          wait
+          cat compare/old/part* > compare/old.zst
+          cat compare/new/part* > compare/new.zst
+          test "$(stat -c %s compare/old.zst)" = 193425249
+          test "$(stat -c %s compare/new.zst)" = 274704801
+          echo 'c13c168d93b8d6a1031252d03e8a8bf91b152b75444e5277b22f8439d318dff4  compare/new.zst' | sha256sum -c -
+          gh release download up --repo "$GITHUB_REPOSITORY" --pattern 'imagefs.txz.*' --dir compare/source
+          cat compare/source/imagefs.txz.[0-9][0-9] > compare/source.txz
+          sha256sum compare/source.txz
+          echo 'Current upstream Pipetto XZ checksum (if reachable):'
+          curl -fsSL --max-time 12 https://gitlab.com/winlator3/winlator-extra/-/raw/main/imagefs/imagefs.txz.sha256sum || true
+      - name: Compare decompressed TAR contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          zstd -dc compare/old.zst > compare/old.tar
+          zstd -dc compare/new.zst > compare/new.tar
+          xz -dc compare/source.txz | sha256sum
+          sha256sum compare/old.tar compare/new.tar
+          ls -l compare/*.tar compare/*.zst compare/*.txz
+          python3 - <<'PY'
+          import tarfile, collections
+          def read(path):
+              files = {}
+              with tarfile.open(path) as t:
+                  for m in t:
+                      if m.isfile():
+                          files[m.name.removeprefix('./').lstrip('/')] = m.size
+              return files
+          a,b = read('compare/old.tar'),read('compare/new.tar')
+          print('regular files:', len(a),len(b), 'payload bytes:',sum(a.values()),sum(b.values()))
+          groups=collections.defaultdict(lambda:[0,0])
+          for i,files in enumerate([a,b]):
+              for n,s in files.items():
+                  groups['/'.join(n.split('/')[:2])][i]+=s
+          print('Largest directory changes (bytes old, new, delta):')
+          for n,(x,y) in sorted(groups.items(),key=lambda p:abs(p[1][1]-p[1][0]),reverse=True)[:40]:
+              print(n,x,y,y-x)
+          print('Largest individual changes (bytes old, new, delta):')
+          for n in sorted(a.keys()|b.keys(),key=lambda n:abs(b.get(n,0)-a.get(n,0)),reverse=True)[:45]:
+              x,y=a.get(n,0),b.get(n,0)
+              print(n,x,y,y-x)
+          PY
+      - name: Measure ZSTD 22 on new ImageFS
+        run: |
+          zstd --ultra -22 -T2 --check compare/new.tar -o compare/new-level22.zst
+          stat -c '%n %s bytes' compare/new-level22.zst
