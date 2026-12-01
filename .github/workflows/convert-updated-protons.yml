@@ -1,0 +1,59 @@
+name: Convert updated Proton 9 and 11
+
+on:
+  push:
+    branches: [imagefs-converter]
+    paths: ['.github/workflows/convert-updated-protons.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y xz-utils zstd
+      - name: Download, verify and convert
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download up --repo "$GITHUB_REPOSITORY" --pattern 'proton-*'
+          sha256sum -c <<'SUMS'
+          d62bd123b26eac297dd1c8bd898f3a9cd1bccaf78d14f1c41b60ffe408913185  proton-9.0-arm64ec.txz
+          b14609bca4d28467b6a0f55280a9f80a573d198f29a2d865e6cc6c91e987317f  proton-9.0-x86_64.txz
+          3f52f4671f17c2b17390f54012f14a6daacda646a590366c65b3a7832e56f264  proton-wine-11.0-7-arm64ec.wcp.xz
+          SUMS
+          mkdir output
+          convert() {
+            local src="$1" dst="$2"
+            xz -dc "$src" > runtime.tar
+            if zstd -t runtime.tar >/dev/null 2>&1; then
+              zstd -dc runtime.tar > inner.tar
+              mv inner.tar runtime.tar
+            elif xz -t runtime.tar >/dev/null 2>&1; then
+              xz -dc runtime.tar > inner.tar
+              mv inner.tar runtime.tar
+            fi
+            tar -tf runtime.tar > runtime-list
+            sed -n '1,25p' runtime-list
+            zstd --ultra -20 -T2 --check runtime.tar -o "output/$dst"
+            zstd -t "output/$dst"
+            test "$(sha256sum runtime.tar | cut -d ' ' -f1)" = "$(zstd -dc "output/$dst" | sha256sum | cut -d ' ' -f1)"
+            rm runtime.tar
+          }
+          convert proton-9.0-arm64ec.txz proton-9.0-arm64ec.tar.zst
+          convert proton-9.0-x86_64.txz proton-9.0-x86_64.tar.zst
+          convert proton-wine-11.0-7-arm64ec.wcp.xz proton-11.0-7-arm64ec.tar.zst
+          cd output
+          sha256sum *.tar.zst > SHA256SUMS
+          ls -l *.tar.zst
+          cat SHA256SUMS
+      - name: Publish verified archives
+        run: |
+          cd output
+          gh release create proton9-11-zstd20 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Proton 9 and 11 Zstandard 20" --notes "Recompressed from release up; verified TAR payloads." *.tar.zst SHA256SUMS
