@@ -1,0 +1,58 @@
+name: Recompress updated Proton 11 ZSTD 22
+
+on:
+  push:
+    branches: [imagefs-converter]
+    paths: ['.github/workflows/convert-proton11-zstd22.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: proton11-zstd22-51c53f9
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y xz-utils zstd
+      - name: Download and verify updated Proton 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download up --repo "$GITHUB_REPOSITORY" --pattern 'proton-wine-11.0-7-arm64ec.wcp.xz'
+          echo '51c53f9f6026743da0cc27ce8cbbad61db034411f103f66c7a4f06bce429c5d3  proton-wine-11.0-7-arm64ec.wcp.xz' | sha256sum -c -
+          xz -dc proton-wine-11.0-7-arm64ec.wcp.xz > runtime.tar
+          if zstd -t runtime.tar >/dev/null 2>&1; then
+            zstd -dc runtime.tar > inner.tar
+            mv inner.tar runtime.tar
+          elif xz -t runtime.tar >/dev/null 2>&1; then
+            xz -dc runtime.tar > inner.tar
+            mv inner.tar runtime.tar
+          fi
+          tar -tf runtime.tar > runtime-list
+          sed -n '1,25p' runtime-list
+      - name: Recompress without altering the TAR payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir output
+          name=proton-11.0-7-arm64ec.tar.zst
+          zstd --ultra -22 -T2 --check runtime.tar -o "output/$name"
+          zstd -t "output/$name"
+          test "$(sha256sum runtime.tar | cut -d ' ' -f1)" = "$(zstd -dc "output/$name" | sha256sum | cut -d ' ' -f1)"
+          (cd output && sha256sum "$name" > SHA256SUMS)
+          stat -c '%n %s bytes' "output/$name"
+          cat output/SHA256SUMS
+          cat output/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish independently of existing bundled Protons
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create proton11-zstd22-51c53f9 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Proton 11 ARM64EC Zstandard 22" --notes "Source: up/proton-wine-11.0-7-arm64ec.wcp.xz SHA256 51c53f9f6026743da0cc27ce8cbbad61db034411f103f66c7a4f06bce429c5d3. TAR payload preserved." --latest=false output/*
