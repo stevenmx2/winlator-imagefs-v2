@@ -1,0 +1,110 @@
+name: Deduplicate ImageFS OpenGL
+on:
+  push:
+    branches: [imagefs-converter]
+    paths: ['.github/workflows/deduplicate-opengl.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: imagefs-opengl-928abd3
+  cancel-in-progress: false
+
+jobs:
+  optimize:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download verified ImageFS and bundled Zink
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y zstd
+          mkdir -p work/output
+          base=https://raw.githubusercontent.com/stevenmx2/winlator-imagefs-v2/928abd3f5392957e2cec3e9a16ae93e4237e9966
+          for i in 00 01 02; do
+            curl -fsSL --retry 4 "$base/imagefs.tar.zst.$i" -o "work/part$i"
+          done
+          cat work/part{00,01,02} > work/base.zst
+          echo 'ad17535debabdb84be65125fe28231973ef54a661c05196cc0e6166f244b44d9  work/base.zst' | sha256sum -c -
+          zstd -dc work/base.zst > work/base.tar
+          curl -fsSL --retry 4 https://raw.githubusercontent.com/StevenMXZ/Winlator-Ludashi/947e284511fc031eb5b2aa2a1e35ab01f957181e/app/src/main/assets/graphics_driver/opengl_zink.tzst -o work/zink.tzst
+          test "$(git hash-object work/zink.tzst)" = 613eef5e5aeafb98033e91e0c5c0227f51b73e01
+          zstd -dc work/zink.tzst > work/zink.tar
+      - name: Remove only the verified duplicate OpenGL group
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, posixpath, tarfile
+          def norm(p):
+              return posixpath.normpath(p.lstrip('/'))
+          def index(t):
+              d = {}
+              for e in t:
+                  p = norm(e.name)
+                  if p in d and not (e.isdir() and d[p].isdir()):
+                      raise ValueError('duplicate entry: '+p)
+                  d[p] = e
+              return d
+          def digest(t, e):
+              with t.extractfile(e) as f:
+                  return hashlib.file_digest(f, 'sha256').hexdigest()
+          names = {'libGL.so','libGL.so.1','libGL.so.1.5.0','libglapi.so','libglapi.so.0','libglapi.so.0.0.0','libgallium-24.3.0.so'}
+          remove = {'usr/lib/'+n for n in names}
+          def resolve(t, entries, p):
+              seen = set()
+              while entries[p].issym() or entries[p].islnk():
+                  assert p not in seen, p
+                  seen.add(p)
+                  e = entries[p]
+                  p = norm(e.linkname if e.islnk() or e.linkname.startswith('/') else posixpath.join(posixpath.dirname(p), e.linkname))
+                  assert p in remove, p
+              e = entries[p]
+              assert e.isfile(), p
+              return e.size, digest(t, e)
+          with tarfile.open('work/base.tar') as base, tarfile.open('work/zink.tar') as zink:
+              a,b = index(base),index(zink)
+              assert remove <= a.keys(), sorted(remove-a.keys())
+              for p in sorted(remove):
+                  # The bundled manager synthesizes missing aliases from canonical binaries.
+                  q = p
+                  if q not in b:
+                      q = 'usr/lib/libGL.so.1.5.0' if p.startswith('usr/lib/libGL.so') else 'usr/lib/libglapi.so.0.0.0' if p.startswith('usr/lib/libglapi.so') else p
+                  assert resolve(base,a,p) == resolve(zink,b,q), p
+                  print('Removing verified duplicate:', p, a[p].size)
+              for p,e in a.items():
+                  if p not in remove and e.islnk():
+                      assert norm(e.linkname) not in remove, 'retained hardlink: '+p
+              with tarfile.open('work/lean.tar','w',format=tarfile.PAX_FORMAT) as out:
+                  for e in base.getmembers():
+                      if norm(e.name) in remove: continue
+                      if e.isfile():
+                          with base.extractfile(e) as f: out.addfile(e,f)
+                      else: out.addfile(e)
+              with tarfile.open('work/lean.tar') as out:
+                  c=index(out)
+                  assert set(c)==set(a)-remove
+                  for p,e in c.items():
+                      x=a[p]
+                      assert (e.type,e.size,e.mode,e.uid,e.gid,e.linkname)==(x.type,x.size,x.mode,x.uid,x.gid,x.linkname),p
+                      if e.isfile(): assert digest(out,e)==digest(base,x),p
+              print('Removed bytes:',sum(a[p].size for p in remove))
+          PY
+      - name: Compress and publish separate release
+        shell: bash
+        run: |
+          set -euo pipefail
+          zstd --ultra -22 -T2 --check work/lean.tar -o work/imagefs.tar.zst
+          zstd -t work/imagefs.tar.zst
+          test "$(sha256sum work/lean.tar | cut -d ' ' -f1)" = "$(zstd -dc work/imagefs.tar.zst | sha256sum | cut -d ' ' -f1)"
+          test "$(stat -c %s work/imagefs.tar.zst)" -lt 235097324
+          (cd work && sha256sum imagefs.tar.zst > output/imagefs.tar.zst.sha256sum)
+          split -b 90M -d -a 2 work/imagefs.tar.zst work/output/imagefs.tar.zst.
+          stat -c '%n %s' work/imagefs.tar.zst work/output/imagefs.tar.zst.[0-9][0-9]
+          cat work/output/imagefs.tar.zst.sha256sum
+          gh release create imagefs-zstd22-opengl-928abd3 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ImageFS ZSTD 22 OpenGL deduplicated" --notes "Requires bundled Zink fallback links in the app. Based on 928abd3; only seven verified OpenGL entries removed." --latest=false work/output/*
