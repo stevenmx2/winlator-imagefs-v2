@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: proton11-zstd22-51c53f9
+  group: proton11-zstd22-58ce04c
   cancel-in-progress: false
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download up --repo "$GITHUB_REPOSITORY" --pattern 'proton-wine-11.0-7-arm64ec.wcp.xz'
-          echo '51c53f9f6026743da0cc27ce8cbbad61db034411f103f66c7a4f06bce429c5d3  proton-wine-11.0-7-arm64ec.wcp.xz' | sha256sum -c -
+          echo '58ce04ca72f2055c694bc5b3cba5872a95afd0c00691e762954b471781d957c1  proton-wine-11.0-7-arm64ec.wcp.xz' | sha256sum -c -
           xz -dc proton-wine-11.0-7-arm64ec.wcp.xz > runtime.tar
           if zstd -t runtime.tar >/dev/null 2>&1; then
             zstd -dc runtime.tar > inner.tar
@@ -55,4 +55,4 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release create proton11-zstd22-51c53f9 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Proton 11 ARM64EC Zstandard 22" --notes "Source: up/proton-wine-11.0-7-arm64ec.wcp.xz SHA256 51c53f9f6026743da0cc27ce8cbbad61db034411f103f66c7a4f06bce429c5d3. TAR payload preserved." --latest=false output/*
+          gh release create proton11-zstd22-58ce04c --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Proton 11 ARM64EC Zstandard 22" --notes "Source: up/proton-wine-11.0-7-arm64ec.wcp.xz SHA256 58ce04ca72f2055c694bc5b3cba5872a95afd0c00691e762954b471781d957c1. TAR payload preserved." --latest=false output/*
